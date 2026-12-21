@@ -85,7 +85,7 @@ src/lib/                  Supabase clients, sandbox, rate limiting, keys, valida
 
 - Editing is last-write-wins on the whole buffer. If two people type at the same moment, one edit can replace the other.
 - The candidate seat belongs to the browser session that first joined. A candidate who clears cookies or switches browser gets "seat taken" and can't rejoin.
-- A room takes no new joins once it has been scheduled for 30 days, or live for 24 hours. People already in it can still rejoin.
+- Rooms that start within 30 days of creation accept new participants for 24 hours after starting. All other rooms accept new participants for 30 days after creation, even if they start later. Seated participants can still rejoin expired rooms.
 - The whiteboard uses pixel positions, so people with different window heights see a different slice of the board.
 
 See [SECURITY.md](SECURITY.md) for the trust model and known gaps.

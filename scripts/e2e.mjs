@@ -105,16 +105,16 @@ async function main() {
 
   // ---- candidate joins by key ----
   console.log('\n§ Join (/api/join) — role assignment');
-  const joinRes = await api('/api/join', priya.cookieHeader(), { key: roomKey, name: 'Priya Nair' });
+  const joinRes = await api('/api/join', priya.cookieHeader(), { key: roomKey, name: 'Priya Nair', asInterviewer: false });
   const joined = await joinRes.json();
   ok('candidate joins with key', joinRes.ok, joined.error);
   ok('candidate is assigned CANDIDATE role (not interviewer)', joined.role === 'candidate', `got ${joined.role}`);
 
   // A key outside the alphabet (O is excluded) never reaches the database...
-  const malformedJoin = await api('/api/join', priya.cookieHeader(), { key: 'PXR-NOPE99' });
+  const malformedJoin = await api('/api/join', priya.cookieHeader(), { key: 'PXR-NOPE99', asInterviewer: false });
   ok('malformed key rejected before the RPC', malformedJoin.status === 400, `status ${malformedJoin.status}`);
   // ...while a well-formed key for no room is rejected by pl_join_session.
-  const unknownJoin = await api('/api/join', priya.cookieHeader(), { key: 'PXR-ZZZZZZ' });
+  const unknownJoin = await api('/api/join', priya.cookieHeader(), { key: 'PXR-ZZZZZZ', asInterviewer: false });
   ok('unknown key rejected', unknownJoin.status === 403, `status ${unknownJoin.status}`);
 
   // ---- RLS: candidate reading the DB directly with their own token ----

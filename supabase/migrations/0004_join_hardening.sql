@@ -15,9 +15,8 @@
 --    An exception would roll back the call's own failure record, so a wrong key
 --    returns {"error": "invalid_key"} instead of raising. Every refusal returns
 --    {"error": <code>}; success still returns {"session_id", "role"}.
--- 3. Rooms never expired. A new seat is now refused with session_expired when
---    the room is still scheduled 30 days after it was created, or live 24 hours
---    after it started. Participants already seated can still rejoin.
+-- 3. Rooms never expired. Participants already seated can still rejoin after
+--    the deadline for new seats.
 --
 -- The new third parameter replaces the two-parameter function, which is dropped
 -- so PostgREST sees exactly one pl_join_session. Re-running 0001 brings the old
@@ -64,14 +63,15 @@ declare
   -- Limits. Change them here.
   c_max_failures   constant int      := 10;                    -- wrong keys allowed per window
   c_failure_window constant interval := interval '10 minutes';
-  c_scheduled_ttl  constant interval := interval '30 days';    -- from created_at while scheduled
-  c_live_ttl       constant interval := interval '24 hours';   -- from started_at while live
+  c_scheduled_ttl  constant interval := interval '30 days';
+  c_live_ttl       constant interval := interval '24 hours';
 
   v_uid uuid := auth.uid();
   v_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
   v_is_anon boolean := coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false);
   v_email_confirmed boolean;
   v_session public.pl_sessions%rowtype;
+  v_scheduled_deadline timestamptz;
   v_existing public.pl_session_participants%rowtype;
   v_role text;
   v_name text;
@@ -121,9 +121,11 @@ begin
   end if;
 
   -- Expiry applies to new seats only.
-  if (v_session.status = 'scheduled' and v_session.created_at < now() - c_scheduled_ttl)
-     or (v_session.status = 'live'
-         and coalesce(v_session.started_at, v_session.created_at) < now() - c_live_ttl) then
+  v_scheduled_deadline := v_session.created_at + c_scheduled_ttl;
+  if now() > (case
+    when v_session.started_at <= v_scheduled_deadline then v_session.started_at + c_live_ttl
+    else v_scheduled_deadline
+  end) then
     return jsonb_build_object('error', 'session_expired');
   end if;
 

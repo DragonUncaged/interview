@@ -64,7 +64,7 @@ async function main() {
 
   console.log('\n§ Multiple interviewers per candidate');
 
-  const samJoin = await (await api('/api/join', sam.cookieHeader(), { key: roomKey })).json();
+  const samJoin = await (await api('/api/join', sam.cookieHeader(), { key: roomKey, asInterviewer: false })).json();
   ok('INVITED account joins as INTERVIEWER (not candidate)', samJoin.role === 'interviewer', `got ${samJoin.role}`);
 
   // co-interviewer can see hidden tests + write rubric (interviewer powers)

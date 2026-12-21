@@ -215,7 +215,7 @@ export function useStudio(sessionId: string) {
           const res = await fetch('/api/join', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key: sess.room_key }),
+            body: JSON.stringify({ key: sess.room_key, asInterviewer: true }),
           }).catch(() => null);
           if (res?.ok) mine = (await loadCore(user.id)).mine;
         }

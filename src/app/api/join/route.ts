@@ -24,11 +24,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Too many attempts. Wait a minute and try again.' }, { status: 429 });
   }
 
-  let body: { key?: string; name?: string; asInterviewer?: boolean };
+  let body: { key?: string; name?: string; asInterviewer?: unknown } | null;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Bad request' }, { status: 400 });
+  }
+  if (typeof body?.asInterviewer !== 'boolean') {
+    return NextResponse.json({ error: 'invalid_join_intent' }, { status: 400 });
   }
   const key = normalizeKey(body.key ?? '');
   if (!isRoomKey(key)) return NextResponse.json({ error: 'invalid_key' }, { status: 400 });
@@ -42,7 +45,7 @@ export async function POST(req: Request) {
   const { data, error } = await supabase.rpc('pl_join_session', {
     p_key: key,
     p_display_name: (body.name ?? '').slice(0, 80) || null,
-    p_as_interviewer: body.asInterviewer === true,
+    p_as_interviewer: body.asInterviewer,
   });
   const result = data as JoinResult | null;
   if (error || !result) {

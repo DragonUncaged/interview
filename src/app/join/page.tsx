@@ -7,6 +7,7 @@ import { Logo } from '@/components/Logo';
 import { T } from '@/lib/theme';
 
 const ERROR_TEXT: Record<string, string> = {
+  invalid_join_intent: 'Refresh this page and try again.',
   invalid_key: "That key doesn't match an open room. Check with your interviewer.",
   seat_taken: 'The candidate seat for this room is already taken.',
   session_completed: 'This interview has already ended.',
