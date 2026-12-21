@@ -78,6 +78,7 @@ src/lib/                  Supabase clients, sandbox, rate limiting, keys, valida
 2. The candidate opens `/join` and enters the connect key. They get the single candidate seat.
 3. A co-interviewer signs in with an invited email and uses the same key. They get an interviewer seat.
 4. Both edit the shared buffer, sketch on the whiteboard, and comment on lines. The interviewer can pin lines or tokens in Highlight mode.
+   When you join or reload, the whiteboard restores saved edits before drawing is enabled. If it fails to load, select **Try again**.
 5. **Run** executes against every test case. The candidate sees visible results and a hidden pass count. Interviewers see every case.
 6. The interviewer scores the rubric, keeps private notes, and clicks **End**. That locks the room for everyone.
 
