@@ -1,7 +1,7 @@
 'use client';
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { EditorState, Compartment, StateEffect, StateField, Annotation, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder } from '@codemirror/state';
 import {
   EditorView,
   keymap,
@@ -24,11 +24,10 @@ import { java } from '@codemirror/lang-java';
 import { cpp } from '@codemirror/lang-cpp';
 import { go } from '@codemirror/lang-go';
 import { simpleDiff } from '@/lib/diff';
+import { documentHistory, remoteAnnotation, remoteAnnotations, replaceDocumentTransactions } from '@/lib/remoteEdit';
 import { T, initials as initialsOf, ROLE_COLORS } from '@/lib/theme';
 import type { CommentRow, HighlightRow, LangId, Role } from '@/lib/types';
 import type { RemoteCursor } from './useStudio';
-
-const remoteAnnotation = Annotation.define<boolean>();
 
 function langExt(lang: LangId) {
   switch (lang) {
@@ -296,19 +295,15 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(prop
       if (!view) return;
       const diff = simpleDiff(view.state.doc.toString(), text);
       if (!diff) return;
-      view.dispatch({ changes: diff, annotations: remoteAnnotation.of(true) });
+      view.dispatch({ changes: diff, annotations: remoteAnnotations() });
     },
     setDoc(text: string, lang: LangId) {
       const view = viewRef.current;
       if (!view) return;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: text },
-        effects: [
-          langCompartment.current.reconfigure(langExt(lang)),
-          setOverlayDecos.of(Decoration.none),
-        ],
-        annotations: remoteAnnotation.of(true),
-      });
+      view.update(replaceDocumentTransactions(view.state, text, [
+        langCompartment.current.reconfigure(langExt(lang)),
+        setOverlayDecos.of(Decoration.none),
+      ]));
       setDocEpoch((e) => e + 1);
     },
     getText() {
@@ -330,7 +325,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(prop
             },
           },
         }),
-        history(),
+        documentHistory.of(history()),
         drawSelection(),
         highlightActiveLine(),
         highlightActiveLineGutter(),

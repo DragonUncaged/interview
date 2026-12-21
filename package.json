@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:keys": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/keys.test.mjs",
+    "test:undo": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/undo.test.mjs",
     "test:sandbox": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --conditions=react-server --import ./scripts/register-ts.mjs scripts/sandbox.security.test.mjs"
   },
   "dependencies": {
