@@ -82,7 +82,7 @@ export function Studio({ sessionId }: { sessionId: string }) {
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflowX: 'auto', overflowY: 'hidden' }}>
         {panels.problem && <LeftPanel studio={studio} viewRole={effectiveRole} />}
         {panels.editor && <CodePanel studio={studio} viewRole={effectiveRole} onLnCol={(line, col) => setLnCol({ line, col })} />}
-        {panels.whiteboard && <Whiteboard studio={studio} viewRole={effectiveRole} />}
+        {panels.whiteboard && <Whiteboard key={sessionId} studio={studio} viewRole={effectiveRole} />}
       </div>
 
       <StatusBar
