@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { T } from '@/lib/theme';
 import type { WbObject, WbTool } from '@/lib/types';
-import type { Studio } from './useStudio';
+import type { Studio, StudioEvent } from './useStudio';
+
+type BoardEdit = Extract<StudioEvent, { type: 'wb-add' | 'wb-erase' }>;
 
 const TOOLS: { id: WbTool; title: string; icon: React.ReactNode }[] = [
   {
@@ -151,21 +153,28 @@ function hitTest(o: WbObject, x: number, y: number): boolean {
   return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
 }
 
+function applyBoardEdit(objects: Map<string, WbObject>, edit: BoardEdit) {
+  if (edit.type === 'wb-add') {
+    objects.set(edit.obj.id, edit.obj);
+  } else {
+    for (const id of edit.ids) objects.delete(id);
+  }
+}
+
 export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'interviewer' | 'candidate' }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const objectsRef = useRef<Map<string, WbObject>>(new Map());
+  const pendingEditsRef = useRef<BoardEdit[] | null>([]);
   const previewsRef = useRef<Map<string, WbObject>>(new Map()); // authorId -> shape being drawn
   const draftRef = useRef<WbObject | null>(null);
   const [tool, setTool] = useState<WbTool>('pen');
   const [textEntry, setTextEntry] = useState<{ x: number; y: number; kind: 'text' | 'sticky' } | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const isInterviewer = viewRole === 'interviewer';
-  // The history could not be read in full. What is on the canvas is then only part of the
-  // board, so it is covered instead of shown as if it were everything.
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const readOnly = studio.ended || loadFailed;
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const readOnly = studio.ended || loadState !== 'ready';
+  const { loadWhiteboard, subscribe } = studio;
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -197,24 +206,14 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
   }, [redraw]);
 
   useEffect(() => {
-    let alive = true;
-    studio.loadWhiteboard().then((objs) => {
-      if (!alive) return;
-      if (!objs) {
-        setLoadFailed(true);
-        return;
-      }
-      objectsRef.current = new Map(objs.map((o) => [o.id, o]));
-      redraw();
-    });
-    const off = studio.subscribe((e) => {
-      if (e.type === 'wb-add') {
-        objectsRef.current.set(e.obj.id, e.obj);
-        previewsRef.current.delete(e.obj.authorId);
-        redraw();
-      }
-      if (e.type === 'wb-erase') {
-        for (const id of e.ids) objectsRef.current.delete(id);
+    return subscribe((e) => {
+      if (e.type === 'wb-add' || e.type === 'wb-erase') {
+        if (e.type === 'wb-add') previewsRef.current.delete(e.obj.authorId);
+        if (pendingEditsRef.current) {
+          pendingEditsRef.current.push(e);
+          return;
+        }
+        applyBoardEdit(objectsRef.current, e);
         redraw();
       }
       if (e.type === 'wb-preview') {
@@ -223,12 +222,28 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
         redraw();
       }
     });
+  }, [subscribe, redraw]);
+
+  useEffect(() => {
+    if (loadState !== 'loading') return;
+    let alive = true;
+    loadWhiteboard().then((objs) => {
+      if (!alive) return;
+      if (!objs) {
+        setLoadState('failed');
+        return;
+      }
+      const objects = new Map(objs.map((o) => [o.id, o]));
+      for (const edit of pendingEditsRef.current ?? []) applyBoardEdit(objects, edit);
+      objectsRef.current = objects;
+      pendingEditsRef.current = null;
+      redraw();
+      setLoadState('ready');
+    });
     return () => {
       alive = false;
-      off();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studio.sessionId, loadAttempt]);
+  }, [loadState, loadWhiteboard, redraw]);
 
   const drawing = useRef(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -310,7 +325,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       studio.broadcastCursor({ area: 'board', x, y });
     }
 
-    if (!drawing.current) return;
+    if (readOnly || !drawing.current) return;
     if (tool === 'eraser') {
       const hit = [...objectsRef.current.values()].filter((o) => hitTest(o, x, y)).map((o) => o.id);
       if (hit.length) {
@@ -346,7 +361,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       (d.kind === 'stroke' && (d.points?.length ?? 0) < 2) ||
       (d.kind !== 'stroke' && Math.abs(d.w ?? 0) < 4 && Math.abs(d.h ?? 0) < 4);
     studio.wbPreview(null);
-    if (tooSmall) {
+    if (readOnly || tooSmall) {
       redraw();
       return;
     }
@@ -359,7 +374,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
     if (!textEntry) return;
     const value = textRef.current?.value ?? '';
     setTextEntry(null);
-    if (!value.trim()) return;
+    if (readOnly || !value.trim()) return;
     const obj: WbObject = {
       id: crypto.randomUUID(),
       kind: textEntry.kind,
@@ -439,12 +454,12 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '8px 12px', borderBottom: `1px solid ${T.borderSoft}` }}>
         {TOOLS.map((tl) => (
-          <button key={tl.id} title={tl.title} style={toolStyle(tool === tl.id)} onClick={() => setTool(tl.id)}>
+          <button key={tl.id} title={tl.title} disabled={readOnly} style={toolStyle(tool === tl.id)} onClick={() => setTool(tl.id)}>
             {tl.icon}
           </button>
         ))}
         <div style={{ flex: 1 }} />
-        <button title="Eraser" style={toolStyle(tool === 'eraser')} onClick={() => setTool('eraser')}>
+        <button title="Eraser" disabled={readOnly} style={toolStyle(tool === 'eraser')} onClick={() => setTool('eraser')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M4 15l7-7 6 6-4 4H8z" />
             <path d="M9 20h11" />
@@ -473,7 +488,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
           onPointerLeave={onPointerUp}
           style={{ position: 'absolute', inset: 0 }}
         />
-        {textEntry && (
+        {textEntry && !readOnly && (
           <textarea
             ref={textRef}
             onBlur={commitText}
@@ -504,9 +519,9 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
             }}
           />
         )}
-        {loadFailed && (
+        {loadState !== 'ready' && (
           <div
-            role="alert"
+            role={loadState === 'failed' ? 'alert' : 'status'}
             style={{
               position: 'absolute',
               inset: 0,
@@ -522,27 +537,30 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
               cursor: 'default',
             }}
           >
-            <span style={{ fontSize: 13, fontWeight: 600, color: T.redSoft }}>Couldn’t load the whiteboard</span>
-            <span style={{ fontSize: 12, color: T.textMuted }}>Check your connection and try again.</span>
-            <button
-              onClick={() => {
-                setLoadFailed(false);
-                setLoadAttempt((n) => n + 1);
-              }}
-              style={{
-                marginTop: 4,
-                padding: '6px 14px',
-                fontSize: 12,
-                fontWeight: 600,
-                color: T.greenDark,
-                background: T.green,
-                border: 'none',
-                borderRadius: 8,
-                cursor: 'pointer',
-              }}
-            >
-              Try again
-            </button>
+            {loadState === 'loading' ? (
+              <span style={{ fontSize: 13, color: T.textMuted }}>Loading whiteboard…</span>
+            ) : (
+              <>
+                <span style={{ fontSize: 13, fontWeight: 600, color: T.redSoft }}>Couldn’t load the whiteboard</span>
+                <span style={{ fontSize: 12, color: T.textMuted }}>Check your connection and try again.</span>
+                <button
+                  onClick={() => setLoadState('loading')}
+                  style={{
+                    marginTop: 4,
+                    padding: '6px 14px',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: T.greenDark,
+                    background: T.green,
+                    border: 'none',
+                    borderRadius: 8,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Try again
+                </button>
+              </>
+            )}
           </div>
         )}
         {boardCursors.map((c) => (
