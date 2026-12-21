@@ -10,6 +10,8 @@ const ERROR_TEXT: Record<string, string> = {
   invalid_key: "That key doesn't match an open room. Check with your interviewer.",
   seat_taken: 'The candidate seat for this room is already taken.',
   session_completed: 'This interview has already ended.',
+  session_expired: 'This room has expired. Ask your interviewer for a new one.',
+  too_many_attempts: 'Too many wrong keys. Wait 10 minutes and try again.',
   not_signed_in: 'Interviewers must sign in first. Use the link below.',
   not_invited: 'This account is not an interviewer for this room. Ask the creator to invite your email.',
   not_participant: "You're not in that room. Enter its connect key to join.",
@@ -64,17 +66,12 @@ function JoinInner() {
       const res = await fetch('/api/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key, name: name.trim() || undefined }),
+        // Lets the server refuse with not_invited instead of handing out the candidate seat.
+        body: JSON.stringify({ key, name: name.trim() || undefined, asInterviewer: joinRole === 'interviewer' }),
       });
       const json = await res.json();
       if (!res.ok) {
         setError(json.error ?? 'join_failed');
-        setBusy(false);
-        return;
-      }
-      if (joinRole === 'interviewer' && json.role !== 'interviewer') {
-        // Valid key but not invited: they were seated as candidate, so say so.
-        setError('not_invited');
         setBusy(false);
         return;
       }

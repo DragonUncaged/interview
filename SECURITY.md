@@ -4,12 +4,12 @@
 
 Postgres is the source of authority. The browser holds a user JWT and can query Supabase directly, so every guarantee below is enforced by RLS, by SECURITY DEFINER functions, or by the server. The UI is never trusted to enforce anything.
 
-- **Roles.** `pl_join_session(key, name)` is the only way into `pl_session_participants`, and clients have no INSERT policy on that table. The function derives the role:
+- **Roles.** `pl_join_session(key, name, as_interviewer)` is the only way into `pl_session_participants`, and clients have no INSERT policy on that table. The function derives the role:
   - the creator becomes interviewer
   - a confirmed, non-anonymous email on `pl_session_invites` becomes interviewer
   - anyone else gets the single candidate seat
 
-  The client never sends a role.
+  The client never sends a role. The join page says when it expects an interviewer seat (`as_interviewer`). That flag can only make the join refuse with `not_invited`, and seat nobody. It never grants or raises a role, so an uninvited interviewer can't take the candidate seat. A rejoin keeps the role already held.
 - **Membership checks.** `pl_is_participant()` and `pl_is_interviewer()` back every other policy.
 - **Hidden tests.**
   - `pl_test_cases` hidden rows are readable only by interviewers.
@@ -30,6 +30,8 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 - **Realtime.** Channels are private, named `pl:session:<id>`, and policies on `realtime.messages` authorize them. Any participant can still send any payload, so the client treats comment, highlight, run and session broadcasts as *signals to re-read the row*, never as data.
 - **Comment identity.** `pl_comments.author_name`/`author_role` are client-written. The UI shows the identity from `pl_session_participants` instead.
 - **Connect keys.** Keys are `PXR-` plus 6 symbols from a 31-char alphabet, about 887M combinations, generated with rejection sampling. Create and join both enforce the exact shape. See `src/lib/keys.ts`, and `npm run test:keys` for the checks.
+- **Key guessing.** `pl_join_session` records each wrong key in `pl_join_failures`, a table with RLS on, no policies and no client grants. After 10 wrong keys in 10 minutes it refuses that user with `too_many_attempts` before looking the key up. It returns refusals as `{ error }` instead of raising, because an exception would roll back the failure record. This limit holds for direct PostgREST calls too, which skip `/api/join`.
+- **Room expiry.** A room takes no new seats once it is `scheduled` 30 days after creation, or `live` 24 hours after it started (`session_expired`). People already seated can still rejoin. The limits are constants at the top of `pl_join_session`.
 
 ## Code execution (`src/lib/sandbox.ts`)
 
@@ -49,12 +51,14 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 | Route | Limit | Key |
 | --- | --- | --- |
 | `POST /api/join` | 10 / 60s | client IP |
+| `pl_join_session()` (database) | 10 wrong keys / 10 min | user id |
 | `POST /api/sessions` | 20 / 60s | client IP |
 | `POST /api/sessions/[id]/assign` | 20 / 60s and 1 / 2s | client IP; session (after auth) |
 | `POST /api/sessions/[id]/end` | 20 / 60s | client IP |
 | `POST /api/run` | 1 / 2s and 10 / 60s | session; user |
 
 - **Storage.** Counts are kept in memory unless `UPSTASH_REDIS_REST_URL`/`TOKEN` are set. On serverless that means each instance counts on its own, and the effective limit is max × instances. If Redis is unreachable, the limiter fails open to the in-memory window.
+- **Join.** The `/api/join` limit is an outer layer. The database limit counts wrong keys per user, inside the function, so a direct call through Supabase is limited as well.
 - **Client IP.** Taken from `x-real-ip`, else the last `x-forwarded-for` entry. With no proxy in front, as with a bare `next start`, every client shares the `unknown` bucket.
 
 ## Other controls
@@ -66,7 +70,8 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 ## Known open issues
 
 1. **Anonymous sign-ins must be enabled** in the dashboard, or candidates can't join.
-2. **Any signed-in, non-anonymous account can browse the builtin problems**: titles, descriptions and visible tests. A candidate with a real account could see which problems might come up. Hints and hidden tests stay unreadable.
+2. **The wrong-key limit is per user, and anonymous accounts are free.** A guesser can sign in anonymously again for 10 more tries. Supabase's rate limit on anonymous sign-ins per IP (Authentication → Rate Limits) is what bounds this, so keep it low.
+3. **Any signed-in, non-anonymous account can browse the builtin problems**: titles, descriptions and visible tests. A candidate with a real account could see which problems might come up. Hints and hidden tests stay unreadable.
 
 ## Verifying the database
 
@@ -89,6 +94,16 @@ where table_name = 'pl_problems' and column_name in ('hidden_tests', 'hints')
 -- Session hints must not be selectable by clients. Expect no rows.
 select grantee from information_schema.column_privileges
 where table_name = 'pl_sessions' and column_name = 'hints' and grantee in ('anon', 'authenticated');
+
+-- pl_join_session must have one signature, executable by signed-in users only. Expect
+-- one row: pl_join_session(text,text,boolean) | f | t
+select oid::regprocedure, has_function_privilege('anon', oid, 'execute'),
+       has_function_privilege('authenticated', oid, 'execute')
+from pg_proc where proname = 'pl_join_session';
+
+-- Clients must not read or write the join failure table. Expect f | f
+select has_table_privilege('authenticated', 'public.pl_join_failures', 'select'),
+       has_table_privilege('authenticated', 'public.pl_join_failures', 'insert');
 
 -- Realtime authorization must exist
 select policyname, cmd from pg_policies where schemaname = 'realtime' and tablename = 'messages';

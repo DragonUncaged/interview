@@ -39,10 +39,11 @@ Every database object is prefixed `pl_`, because the Supabase project is shared 
    npm install
    ```
 2. Copy `.env.example` to `.env.local`, then fill in `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`.
-3. Apply the schema. Run the three files in `supabase/migrations/` in order, in the Supabase SQL editor or with `psql "$DATABASE_URL" -f <file>`:
+3. Apply the schema. Run the four files in `supabase/migrations/` in order, in the Supabase SQL editor or with `psql "$DATABASE_URL" -f <file>`:
    - `0001_init.sql` creates the tables, RLS policies, functions and realtime rules.
    - `0002_hints_assign.sql` moves hints behind server functions and makes problem assignment atomic.
    - `0003_bank_hints.sql` stops clients from reading the bank's hints.
+   - `0004_join_hardening.sql` refuses uninvited interviewer joins, limits wrong connect keys per user, and expires old rooms.
 
    The question bank lives only in the database, because its rows hold hidden tests and hints. A new project starts with an empty bank, and you can still write a problem for each interview on the setup page.
    To fill the bank, insert rows into `pl_problems` from the SQL editor. A null `owner_id` makes a problem available to every interviewer. If you keep that SQL in a file, name it `supabase/seed.sql`: git ignores it.
@@ -75,7 +76,7 @@ src/lib/                  Supabase clients, sandbox, rate limiting, keys, valida
 
 1. The interviewer signs in, goes to **New interview**, and picks or writes a problem, visible and hidden tests, and optional co-interviewer emails. **Create & launch** creates the room.
 2. The candidate opens `/join` and enters the connect key. They get the single candidate seat.
-3. A co-interviewer signs in with an invited email and uses the same key. They get an interviewer seat.
+3. A co-interviewer signs in with an invited email and uses the same key. They get an interviewer seat. An account that isn't invited is refused, and the candidate seat stays free.
 4. Both edit the shared buffer, sketch on the whiteboard, and comment on lines. The interviewer can pin lines or tokens in Highlight mode.
 5. **Run** executes against every test case. The candidate sees visible results and a hidden pass count. Interviewers see every case.
 6. The interviewer scores the rubric, keeps private notes, and clicks **End**. That locks the room for everyone.
@@ -84,6 +85,7 @@ src/lib/                  Supabase clients, sandbox, rate limiting, keys, valida
 
 - Editing is last-write-wins on the whole buffer. If two people type at the same moment, one edit can replace the other.
 - The candidate seat belongs to the browser session that first joined. A candidate who clears cookies or switches browser gets "seat taken" and can't rejoin.
+- A room takes no new joins once it has been scheduled for 30 days, or live for 24 hours. People already in it can still rejoin.
 - The whiteboard uses pixel positions, so people with different window heights see a different slice of the board.
 
 See [SECURITY.md](SECURITY.md) for the trust model and known gaps.
