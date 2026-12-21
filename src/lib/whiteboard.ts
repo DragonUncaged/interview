@@ -2,6 +2,11 @@ import type { WbObject } from './types';
 
 export type WbEdit = { type: 'wb-add'; obj: WbObject } | { type: 'wb-erase'; ids: string[] };
 
+interface WbHistory {
+  objects: Map<string, WbObject>;
+  addedIds: Set<string>;
+}
+
 export function applyWbEdit(objects: Map<string, WbObject>, edit: WbEdit) {
   if (edit.type === 'wb-add') {
     objects.set(edit.obj.id, edit.obj);
@@ -20,7 +25,7 @@ export function createWbHistoryLoader() {
       return true;
     },
     start(
-      readHistory: () => Promise<WbObject[] | null>,
+      readHistory: () => Promise<WbHistory | null>,
       complete: (objects: Map<string, WbObject> | null) => void,
     ) {
       const edits: WbEdit[] = [];
@@ -32,8 +37,11 @@ export function createWbHistoryLoader() {
           complete(null);
           return;
         }
-        const objects = new Map(history.map((obj) => [obj.id, obj]));
-        for (const edit of edits) applyWbEdit(objects, edit);
+        const { objects, addedIds } = history;
+        for (const edit of edits) {
+          if (edit.type === 'wb-add' && addedIds.has(edit.obj.id)) continue;
+          applyWbEdit(objects, edit);
+        }
         complete(objects);
       });
       return () => {
@@ -85,18 +93,19 @@ export async function loadWbEvents(fetchPage: WbPageFetcher, pageSize = WB_PAGE_
   }
 }
 
-/** Folds the event log into the objects currently on the board. */
-export function replayWbEvents(events: readonly WbEvent[]): WbObject[] {
-  const map = new Map<string, WbObject>();
+export function replayWbEvents(events: readonly WbEvent[]): WbHistory {
+  const objects = new Map<string, WbObject>();
+  const addedIds = new Set<string>();
   for (const ev of events) {
     if (ev.kind === 'add') {
       const obj = ev.payload as WbObject;
-      map.set(obj.id, obj);
+      objects.set(obj.id, obj);
+      addedIds.add(obj.id);
     } else if (ev.kind === 'erase') {
-      for (const id of (ev.payload as { ids: string[] }).ids ?? []) map.delete(id);
+      for (const id of (ev.payload as { ids: string[] }).ids ?? []) objects.delete(id);
     } else if (ev.kind === 'clear') {
-      map.clear();
+      objects.clear();
     }
   }
-  return [...map.values()];
+  return { objects, addedIds };
 }

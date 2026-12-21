@@ -19,6 +19,15 @@ function table(rows, cap = Infinity) {
   return { fetchPage, calls };
 }
 
+function loadBoard(loader, fetchPage) {
+  return new Promise((resolve) => {
+    loader.start(async () => {
+      const history = await loadWbEvents(fetchPage);
+      return history && replayWbEvents(history);
+    }, resolve);
+  });
+}
+
 // Ids with gaps, as an identity column shared by every session produces.
 const log = (n) => Array.from({ length: n }, (_, i) => add(i * 3 + 7));
 
@@ -67,20 +76,20 @@ for (const fail of [async () => null, async () => Promise.reject(new Error('offl
 
 // 7. replay: add, erase, clear, and re-adding the same object
 {
-  const ids = (events) => replayWbEvents(events).map((o) => o.id);
+  const ids = (events) => [...replayWbEvents(events).objects.keys()];
   assert.deepEqual(ids([add(1), add(2), add(3)]), ['o1', 'o2', 'o3']);
   assert.deepEqual(ids([add(1), add(2), { id: 3, kind: 'erase', payload: { ids: ['o1', 'missing'] } }]), ['o2']);
   assert.deepEqual(ids([add(1), add(2), { id: 3, kind: 'clear', payload: {} }, add(4)]), ['o4']);
   assert.deepEqual(ids([add(1), { id: 2, kind: 'erase', payload: {} }, { id: 3, kind: 'other', payload: {} }]), ['o1']);
-  assert.equal(replayWbEvents([add(1, 'x'), add(2, 'x')]).length, 1);
+  assert.deepEqual(ids([add(1, 'x'), add(2, 'x')]), ['ox']);
 }
 
 // 8. an erase on a later page removes an object added on an earlier one
 {
   const rows = [...log(WB_PAGE_SIZE + 10), { id: 9_000_000, kind: 'erase', payload: { ids: ['o7'] } }];
-  const objs = replayWbEvents(await loadWbEvents(table(rows).fetchPage));
-  assert.equal(objs.length, WB_PAGE_SIZE + 9);
-  assert.ok(!objs.some((o) => o.id === 'o7'));
+  const { objects } = replayWbEvents(await loadWbEvents(table(rows).fetchPage));
+  assert.equal(objects.size, WB_PAGE_SIZE + 9);
+  assert.ok(!objects.has('o7'));
 }
 
 {
@@ -89,22 +98,14 @@ for (const fail of [async () => null, async () => Promise.reject(new Error('offl
   const rows = [erased];
   const { fetchPage } = table(rows, 1);
   const loader = createWbHistoryLoader();
-  function load(fetch) {
-    return new Promise((resolve) => {
-      loader.start(async () => {
-        const history = await loadWbEvents(fetch);
-        return history && replayWbEvents(history);
-      }, resolve);
-    });
-  }
-
-  const failed = load(async (afterId, limit) => afterId === null ? fetchPage(afterId, limit) : null);
+  const failed = loadBoard(loader, async (afterId, limit) => afterId === null ? fetchPage(afterId, limit) : null);
   assert.equal(loader.buffer({ type: 'wb-add', obj: erased.payload }), true);
+  assert.equal(loader.buffer({ type: 'wb-add', obj: add(6).payload }), true);
   assert.equal(await failed, null);
   assert.equal(loader.buffer({ type: 'wb-add', obj: erased.payload }), false);
 
   rows.push(retained, { id: 3, kind: 'erase', payload: { ids: [erased.payload.id] } });
-  const retry = load(fetchPage);
+  const retry = loadBoard(loader, fetchPage);
   const live = add(4).payload;
   const transient = add(5).payload;
   loader.buffer({ type: 'wb-add', obj: live });
@@ -115,6 +116,30 @@ for (const fail of [async () => null, async () => Promise.reject(new Error('offl
 
   const objects = await retry;
   assert.deepEqual([...objects.values()], [retained.payload, live]);
+}
+
+{
+  const cleared = add(1);
+  const erased = add(3);
+  const retained = add(5);
+  const erasedLive = add(6);
+  const rows = [
+    cleared,
+    { id: 2, kind: 'clear', payload: {} },
+    erased,
+    { id: 4, kind: 'erase', payload: { ids: [erased.payload.id] } },
+    retained,
+    erasedLive,
+  ];
+  const loader = createWbHistoryLoader();
+  const ready = loadBoard(loader, table(rows, 1).fetchPage);
+  loader.buffer({ type: 'wb-add', obj: cleared.payload });
+  loader.buffer({ type: 'wb-add', obj: erased.payload });
+  loader.buffer({ type: 'wb-add', obj: { ...retained.payload, color: '#000' } });
+  loader.buffer({ type: 'wb-erase', ids: [erasedLive.payload.id] });
+
+  const objects = await ready;
+  assert.deepEqual([...objects.values()], [retained.payload]);
 }
 
 console.log('whiteboard paging and retry invariants hold');

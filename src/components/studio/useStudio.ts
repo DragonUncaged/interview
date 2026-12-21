@@ -670,8 +670,8 @@ export function useStudio(sessionId: string) {
     [sendBroadcast]
   );
 
-  /** The objects on the board, or null when the history could not be read in full. */
-  const loadWhiteboard = useCallback(async (): Promise<WbObject[] | null> => {
+  /** The replayed history, or null when it could not be read in full. */
+  const loadWhiteboard = useCallback(async () => {
     const events = await loadWbEvents(async (afterId, limit) => {
       let query = supabase.from('pl_whiteboard_events').select('id,kind,payload').eq('session_id', sessionId);
       if (afterId !== null) query = query.gt('id', afterId);
