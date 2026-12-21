@@ -24,7 +24,7 @@ import { java } from '@codemirror/lang-java';
 import { cpp } from '@codemirror/lang-cpp';
 import { go } from '@codemirror/lang-go';
 import { simpleDiff } from '@/lib/diff';
-import { remoteAnnotation, remoteAnnotations } from '@/lib/remoteEdit';
+import { documentHistory, remoteAnnotation, remoteAnnotations, replaceDocumentTransactions } from '@/lib/remoteEdit';
 import { T, initials as initialsOf, ROLE_COLORS } from '@/lib/theme';
 import type { CommentRow, HighlightRow, LangId, Role } from '@/lib/types';
 import type { RemoteCursor } from './useStudio';
@@ -300,14 +300,10 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(prop
     setDoc(text: string, lang: LangId) {
       const view = viewRef.current;
       if (!view) return;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: text },
-        effects: [
-          langCompartment.current.reconfigure(langExt(lang)),
-          setOverlayDecos.of(Decoration.none),
-        ],
-        annotations: remoteAnnotations(),
-      });
+      view.update(replaceDocumentTransactions(view.state, text, [
+        langCompartment.current.reconfigure(langExt(lang)),
+        setOverlayDecos.of(Decoration.none),
+      ]));
       setDocEpoch((e) => e + 1);
     },
     getText() {
@@ -329,7 +325,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(prop
             },
           },
         }),
-        history(),
+        documentHistory.of(history()),
         drawSelection(),
         highlightActiveLine(),
         highlightActiveLineGutter(),
