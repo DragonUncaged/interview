@@ -15,9 +15,7 @@ const JOIN_ERRORS: Record<string, number> = {
 
 type JoinResult = { session_id: string; role: 'interviewer' | 'candidate' } | { error: string };
 
-/** Join a room by connect key. The role is decided inside pl_join_session (SECURITY
- *  DEFINER); the client never sends one, and a key alone only yields the candidate seat.
- *  `asInterviewer` can only make the join refuse (not_invited), never raise a role. */
+/** Forward interviewer intent to the RPC so it can refuse before assigning a candidate seat. */
 export async function POST(req: Request) {
   // Outer layer. pl_join_session also counts wrong keys per user.
   if (!(await rateLimit(`join:${clientIp(req)}`, 10, 60_000))) {

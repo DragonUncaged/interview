@@ -1,26 +1,9 @@
 -- ============================================================================
 -- PARALLEL · join hardening
 --
--- 1. Someone who picked "join as interviewer" without an invite was given the
---    single candidate seat, so the real candidate then got "seat taken". The
---    caller can now say it expects an interviewer seat (p_as_interviewer). The
---    function then refuses with not_invited unless the caller already holds an
---    interviewer seat, is the creator, or has a confirmed, non-anonymous email
---    on the invite list. The flag only ever makes the function refuse: the role
---    is still derived in the same order, and a rejoin keeps its role.
--- 2. pl_join_session could be called straight through PostgREST, past the
---    per-IP limit on /api/join, so keys could be guessed without limit. Wrong
---    keys are now counted per user in pl_join_failures, and past the limit the
---    function refuses with too_many_attempts before it looks the key up.
---    An exception would roll back the call's own failure record, so a wrong key
---    returns {"error": "invalid_key"} instead of raising. Every refusal returns
---    {"error": <code>}; success still returns {"session_id", "role"}.
--- 3. Rooms never expired. Participants already seated can still rejoin after
---    the deadline for new seats.
---
 -- The new third parameter replaces the two-parameter function, which is dropped
 -- so PostgREST sees exactly one pl_join_session. Re-running 0001 brings the old
--- signature back; re-run this file after it.
+-- signature back. Re-run this file after 0001. See SECURITY.md for rollout.
 -- ============================================================================
 
 -- ---------------------------------------------------------------------------
@@ -44,15 +27,6 @@ revoke all on public.pl_join_failures from public, anon, authenticated;
 -- ---------------------------------------------------------------------------
 drop function if exists public.pl_join_session(text, text);
 
--- Role derivation, in order (unchanged from 0001):
---   1. creator of the session          -> interviewer
---   2. confirmed email on the invite   -> interviewer
---   3. anyone else                     -> candidate (single seat)
--- A rejoin returns the previously assigned role and never re-derives it.
---
--- Refusals return {"error": code}: too_many_attempts, invalid_key,
--- session_completed, not_invited, session_expired, seat_taken. Only a signed-out
--- caller raises (not_authenticated), because there is no user to count against.
 create or replace function public.pl_join_session(
   p_key text,
   p_display_name text default null,

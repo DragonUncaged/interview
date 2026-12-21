@@ -9,7 +9,7 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
   - a confirmed, non-anonymous email on `pl_session_invites` becomes interviewer
   - anyone else gets the single candidate seat
 
-  `POST /api/join` requires a boolean `asInterviewer` and returns `invalid_join_intent` with HTTP 400 for missing or non-boolean values. The database uses that flag to refuse requests for an interviewer seat with `not_invited` if the caller would receive a candidate seat. A rejoin keeps the role already held.
+  `POST /api/join` requires a boolean `asInterviewer` and returns `invalid_join_intent` with HTTP 400 for missing or non-boolean values. With `asInterviewer: true`, the database returns `not_invited` if the caller would be seated as a candidate or already holds the candidate seat. A rejoin keeps the role already held.
 - **Membership checks.** `pl_is_participant()` and `pl_is_interviewer()` back every other policy.
 - **Hidden tests.**
   - `pl_test_cases` hidden rows are readable only by interviewers.
@@ -30,8 +30,8 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 - **Realtime.** Channels are private, named `pl:session:<id>`, and policies on `realtime.messages` authorize them. Any participant can still send any payload, so the client treats comment, highlight, run and session broadcasts as *signals to re-read the row*, never as data.
 - **Comment identity.** `pl_comments.author_name`/`author_role` are client-written. The UI shows the identity from `pl_session_participants` instead.
 - **Connect keys.** Keys are `PXR-` plus 6 symbols from a 31-char alphabet, about 887M combinations, generated with rejection sampling. Create and join both enforce the exact shape. See `src/lib/keys.ts`, and `npm run test:keys` for the checks.
-- **Key guessing.** `pl_join_session` records each wrong key in `pl_join_failures`, a table with RLS on, no policies and no client grants. After 10 wrong keys in 10 minutes it refuses that user with `too_many_attempts` before looking the key up. It returns refusals as `{ error }` instead of raising, because an exception would roll back the failure record. This limit holds for direct PostgREST calls too, which skip `/api/join`.
-- **Room expiry.** If a room starts within 30 days of creation, its deadline for new seats is 24 hours after it started. Otherwise the deadline stays at 30 days after creation, even after a late start. Past the deadline, new participants receive `session_expired` and seated participants can still rejoin. The limits are constants at the top of `pl_join_session`.
+- **Key guessing.** `pl_join_session` records keys that match no room in `pl_join_failures`, a table with RLS on, no policies and no client grants. When the user reaches the [database rate limit](#rate-limits-srclibratelimitts), the function returns `too_many_attempts` before looking up any key. This applies to direct PostgREST calls as well as calls from the app. Join refusals return `{ error }` so that a wrong-key refusal can commit the failure record.
+- **Room expiry.** The database enforces the [room deadlines](README.md#known-limitations) in `pl_join_session`. It checks for completion first, then existing membership, then expiry for callers seeking a new seat. Expired new-seat requests receive `session_expired`.
   Expiry protects stale rooms against outsiders guessing their keys. The interviewer's browser writes `started_at` using its own clock. Clock skew or a direct update by a room interviewer can move the stored start time and affect the deadline.
 
 ## Code execution (`src/lib/sandbox.ts`)
@@ -59,7 +59,6 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 | `POST /api/run` | 1 / 2s and 10 / 60s | session; user |
 
 - **Storage.** Counts are kept in memory unless `UPSTASH_REDIS_REST_URL`/`TOKEN` are set. On serverless that means each instance counts on its own, and the effective limit is max × instances. If Redis is unreachable, the limiter fails open to the in-memory window.
-- **Join.** The `/api/join` limit is an outer layer. The database limit counts wrong keys per user, inside the function, so a direct call through Supabase is limited as well.
 - **Client IP.** Taken from `x-real-ip`, else the last `x-forwarded-for` entry. With no proxy in front, as with a bare `next start`, every client shares the `unknown` bucket.
 
 ## Other controls
@@ -71,7 +70,7 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 ## Known open issues
 
 1. **Anonymous sign-ins must be enabled** in the dashboard, or candidates can't join.
-2. **The wrong-key limit is per user, and anonymous accounts are free.** A guesser can sign in anonymously again for 10 more tries. Supabase's rate limit on anonymous sign-ins per IP (Authentication → Rate Limits) is what bounds this, so keep it low.
+2. **Database join limits apply separately to each anonymous account.** Keep the per-IP limit on anonymous sign-ins low in Supabase (Authentication → Rate Limits).
 3. **Any signed-in, non-anonymous account can browse the builtin problems**: titles, descriptions and visible tests. A candidate with a real account could see which problems might come up. Hints and hidden tests stay unreadable.
 
 ## Verifying the database
@@ -113,12 +112,12 @@ select policyname, cmd from pg_policies where schemaname = 'realtime' and tablen
 After applying `0004_join_hardening.sql`, use test rooms and a signed-in account without a seat to check join behavior:
 
 - Submit `POST /api/join` with a valid room key and either omit `asInterviewer` or send a string. Both requests should return HTTP 400 with `invalid_join_intent` and leave the candidate seat free.
-- Give an unstarted room a `created_at` more than 30 days ago. Joining should return `session_expired`. Start the room as a seated interviewer and check again with the unseated account. It should still receive `session_expired`, while the interviewer can rejoin.
-- For a room that started within 30 days of creation, check that a candidate can join within 24 hours of `started_at`. Use a separate room with a timely start more than 24 hours ago to confirm a new candidate receives `session_expired`.
+- Set an unstarted room's `created_at` far enough in the past to exceed its [room deadline](README.md#known-limitations). Joining should return `session_expired`. Start the room as a seated interviewer and check again with the unseated account. It should still receive `session_expired`, while the interviewer can rejoin.
+- For rooms that started before the scheduled deadline, verify that a candidate can join before the live deadline and receives `session_expired` when first joining a separate room after its live deadline.
 
 ## Deployment checklist
 
-- Roll out `0004_join_hardening.sql` and the matching app version together at a quiet time. Apply the migration first and deploy the app immediately after. During that gap, eligible joins with valid keys still work. The old app can report a wrong key as a successful join without a session ID, and it can still give an uninvited interviewer the candidate seat. If the app is deployed first, every join fails until the migration is applied.
+- Roll out `0004_join_hardening.sql` and the matching app version together at a quiet time. Apply the migration first and deploy the app immediately after. During that gap, eligible joins with valid keys still work. The old app can report a database refusal as a successful join without a session ID, and it can still give an uninvited interviewer the candidate seat. The updated join route requires the new database signature for requests that reach the RPC.
 - `SUPABASE_SERVICE_ROLE_KEY` is set only as a server env var, never `NEXT_PUBLIC_`.
 - Set the Upstash env vars on any multi-instance or serverless deploy.
 - The proxy sets `x-real-ip`. Vercel does.
