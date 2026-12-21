@@ -72,7 +72,7 @@ function JoinInner() {
       });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error ?? 'join_failed');
+        setError(json.code ?? json.error ?? 'join_failed');
         setBusy(false);
         return;
       }

@@ -31,7 +31,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Bad request' }, { status: 400 });
   }
   if (typeof body?.asInterviewer !== 'boolean') {
-    return NextResponse.json({ error: 'invalid_join_intent' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Refresh this page and try again.', code: 'invalid_join_intent' },
+      { status: 400 },
+    );
   }
   const key = normalizeKey(body.key ?? '');
   if (!isRoomKey(key)) return NextResponse.json({ error: 'invalid_key' }, { status: 400 });
