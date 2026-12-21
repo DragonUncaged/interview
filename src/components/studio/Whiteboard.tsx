@@ -161,7 +161,11 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
   const [textEntry, setTextEntry] = useState<{ x: number; y: number; kind: 'text' | 'sticky' } | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const isInterviewer = viewRole === 'interviewer';
-  const readOnly = studio.ended;
+  // The history could not be read in full. What is on the canvas is then only part of the
+  // board, so it is covered instead of shown as if it were everything.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const readOnly = studio.ended || loadFailed;
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -196,6 +200,10 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
     let alive = true;
     studio.loadWhiteboard().then((objs) => {
       if (!alive) return;
+      if (!objs) {
+        setLoadFailed(true);
+        return;
+      }
       objectsRef.current = new Map(objs.map((o) => [o.id, o]));
       redraw();
     });
@@ -220,7 +228,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       off();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studio.sessionId]);
+  }, [studio.sessionId, loadAttempt]);
 
   const drawing = useRef(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -495,6 +503,47 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
               zIndex: 5,
             }}
           />
+        )}
+        {loadFailed && (
+          <div
+            role="alert"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 6,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 10,
+              padding: 24,
+              textAlign: 'center',
+              background: T.bg,
+              cursor: 'default',
+            }}
+          >
+            <span style={{ fontSize: 13, fontWeight: 600, color: T.redSoft }}>Couldn’t load the whiteboard</span>
+            <span style={{ fontSize: 12, color: T.textMuted }}>Check your connection and try again.</span>
+            <button
+              onClick={() => {
+                setLoadFailed(false);
+                setLoadAttempt((n) => n + 1);
+              }}
+              style={{
+                marginTop: 4,
+                padding: '6px 14px',
+                fontSize: 12,
+                fontWeight: 600,
+                color: T.greenDark,
+                background: T.green,
+                border: 'none',
+                borderRadius: 8,
+                cursor: 'pointer',
+              }}
+            >
+              Try again
+            </button>
+          </div>
         )}
         {boardCursors.map((c) => (
           <div key={c.userId} style={{ position: 'absolute', left: c.x ?? 0, top: c.y ?? 0, pointerEvents: 'none', zIndex: 4, transition: 'left .08s linear, top .08s linear' }}>

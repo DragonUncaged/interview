@@ -57,6 +57,7 @@ Every database object is prefixed `pl_`, because the Supabase project is shared 
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run lint` | ESLint |
 | `npm run test:keys` | Connect-key entropy and normalisation checks (offline) |
+| `npm run test:whiteboard` | Whiteboard history paging and replay checks (offline) |
 | `npm run test:sandbox` | Sandbox isolation and grading checks. Sends test programs to Wandbox, no database access. |
 | `node scripts/e2e.mjs`, `node scripts/e2e2.mjs` | HTTP end-to-end tests against the real API, live DB and sandbox. They need the dev server running and the `TEST_*` accounts from `.env.example`. Each **creates one session in the database** and deletes it at the end. |
 

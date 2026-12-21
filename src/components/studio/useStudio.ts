@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { isUuid } from '@/lib/validation';
+import { loadWbEvents, replayWbEvents, type WbEvent } from '@/lib/whiteboard';
 import { SESSION_COLUMNS } from '@/lib/types';
 import type {
   CaseResult,
@@ -669,24 +670,15 @@ export function useStudio(sessionId: string) {
     [sendBroadcast]
   );
 
-  const loadWhiteboard = useCallback(async (): Promise<WbObject[]> => {
-    const { data } = await supabase
-      .from('pl_whiteboard_events')
-      .select('kind,payload')
-      .eq('session_id', sessionId)
-      .order('id');
-    const map = new Map<string, WbObject>();
-    for (const ev of (data as { kind: string; payload: unknown }[]) ?? []) {
-      if (ev.kind === 'add') {
-        const obj = ev.payload as WbObject;
-        map.set(obj.id, obj);
-      } else if (ev.kind === 'erase') {
-        for (const id of (ev.payload as { ids: string[] }).ids ?? []) map.delete(id);
-      } else if (ev.kind === 'clear') {
-        map.clear();
-      }
-    }
-    return [...map.values()];
+  /** The objects on the board, or null when the history could not be read in full. */
+  const loadWhiteboard = useCallback(async (): Promise<WbObject[] | null> => {
+    const events = await loadWbEvents(async (afterId, limit) => {
+      let query = supabase.from('pl_whiteboard_events').select('id,kind,payload').eq('session_id', sessionId);
+      if (afterId !== null) query = query.gt('id', afterId);
+      const { data, error } = await query.order('id').limit(limit);
+      return error ? null : ((data as WbEvent[] | null) ?? []);
+    });
+    return events && replayWbEvents(events);
   }, [sessionId, supabase]);
 
   // RLS pins only author_id on pl_comments, so author_name/author_role are client-written
