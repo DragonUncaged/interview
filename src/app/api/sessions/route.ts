@@ -141,10 +141,12 @@ export async function POST(req: Request) {
   }
   if (!sessionId) return NextResponse.json({ error: 'Could not create the session' }, { status: 500 });
 
-  // The creator path inside pl_join_session makes the caller interviewer.
-  const { error: joinErr } = await supabase.rpc('pl_join_session', { p_key: roomKey, p_display_name: null });
-  if (joinErr) {
-    console.error('Creator join failed:', { error: joinErr, sessionId });
+  // The creator path inside pl_join_session makes the caller interviewer. Refusals
+  // come back as { error } in data, not as a Postgres error.
+  const { data: joined, error: joinErr } = await supabase.rpc('pl_join_session', { p_key: roomKey, p_display_name: null });
+  const refusal = (joined as { error?: string } | null)?.error;
+  if (joinErr || refusal) {
+    console.error('Creator join failed:', { error: joinErr ?? refusal, sessionId });
     return NextResponse.json({ error: 'join_failed' }, { status: 500 });
   }
 
