@@ -1,5 +1,30 @@
 import type { WbObject } from './types';
 
+export type WbEdit = { type: 'wb-add'; obj: WbObject } | { type: 'wb-erase'; ids: string[] };
+
+export function applyWbEdit(objects: Map<string, WbObject>, edit: WbEdit) {
+  if (edit.type === 'wb-add') {
+    objects.set(edit.obj.id, edit.obj);
+  } else {
+    for (const id of edit.ids) objects.delete(id);
+  }
+}
+
+export function createWbLoadAttempt() {
+  const edits: WbEdit[] = [];
+  return {
+    buffer(edit: WbEdit) {
+      edits.push(edit);
+    },
+    finish(history: WbObject[] | null) {
+      if (!history) return null;
+      const objects = new Map(history.map((obj) => [obj.id, obj]));
+      for (const edit of edits) applyWbEdit(objects, edit);
+      return objects;
+    },
+  };
+}
+
 /**
  * Rows asked for per request. PostgREST caps a response (1,000 rows by default) without
  * saying so, which is why the event log is read in pages instead of in one query.

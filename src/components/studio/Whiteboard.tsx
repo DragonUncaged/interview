@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { T } from '@/lib/theme';
 import type { WbObject, WbTool } from '@/lib/types';
-import type { Studio, StudioEvent } from './useStudio';
-
-type BoardEdit = Extract<StudioEvent, { type: 'wb-add' | 'wb-erase' }>;
+import { applyWbEdit, createWbLoadAttempt } from '@/lib/whiteboard';
+import type { Studio } from './useStudio';
 
 const TOOLS: { id: WbTool; title: string; icon: React.ReactNode }[] = [
   {
@@ -153,19 +152,11 @@ function hitTest(o: WbObject, x: number, y: number): boolean {
   return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
 }
 
-function applyBoardEdit(objects: Map<string, WbObject>, edit: BoardEdit) {
-  if (edit.type === 'wb-add') {
-    objects.set(edit.obj.id, edit.obj);
-  } else {
-    for (const id of edit.ids) objects.delete(id);
-  }
-}
-
 export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'interviewer' | 'candidate' }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const objectsRef = useRef<Map<string, WbObject>>(new Map());
-  const pendingEditsRef = useRef<BoardEdit[] | null>([]);
+  const objectsRef = useRef<Map<string, WbObject> | null>(null);
+  const loadAttemptRef = useRef<ReturnType<typeof createWbLoadAttempt> | null>(null);
   const previewsRef = useRef<Map<string, WbObject>>(new Map()); // authorId -> shape being drawn
   const draftRef = useRef<WbObject | null>(null);
   const [tool, setTool] = useState<WbTool>('pen');
@@ -184,7 +175,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-    for (const o of objectsRef.current.values()) drawObject(ctx, o);
+    for (const o of objectsRef.current?.values() ?? []) drawObject(ctx, o);
     for (const o of previewsRef.current.values()) drawObject(ctx, o);
     if (draftRef.current) drawObject(ctx, draftRef.current);
   }, []);
@@ -209,12 +200,14 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
     return subscribe((e) => {
       if (e.type === 'wb-add' || e.type === 'wb-erase') {
         if (e.type === 'wb-add') previewsRef.current.delete(e.obj.authorId);
-        if (pendingEditsRef.current) {
-          pendingEditsRef.current.push(e);
+        if (loadAttemptRef.current) {
+          loadAttemptRef.current.buffer(e);
           return;
         }
-        applyBoardEdit(objectsRef.current, e);
-        redraw();
+        if (objectsRef.current) {
+          applyWbEdit(objectsRef.current, e);
+          redraw();
+        }
       }
       if (e.type === 'wb-preview') {
         if (e.obj) previewsRef.current.set(e.authorId, e.obj);
@@ -226,22 +219,22 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
 
   useEffect(() => {
     if (loadState !== 'loading') return;
-    let alive = true;
-    loadWhiteboard().then((objs) => {
-      if (!alive) return;
-      if (!objs) {
+    const attempt = createWbLoadAttempt();
+    loadAttemptRef.current = attempt;
+    loadWhiteboard().then((history) => {
+      if (loadAttemptRef.current !== attempt) return;
+      loadAttemptRef.current = null;
+      const objects = attempt.finish(history);
+      if (!objects) {
         setLoadState('failed');
         return;
       }
-      const objects = new Map(objs.map((o) => [o.id, o]));
-      for (const edit of pendingEditsRef.current ?? []) applyBoardEdit(objects, edit);
       objectsRef.current = objects;
-      pendingEditsRef.current = null;
       redraw();
       setLoadState('ready');
     });
     return () => {
-      alive = false;
+      if (loadAttemptRef.current === attempt) loadAttemptRef.current = null;
     };
   }, [loadState, loadWhiteboard, redraw]);
 
@@ -277,14 +270,15 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
   }, [studio]);
 
   function onPointerDown(e: React.PointerEvent) {
-    if (readOnly) return;
+    const objects = objectsRef.current;
+    if (readOnly || !objects) return;
     const { x, y } = pos(e);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
 
     if (tool === 'eraser') {
-      const hit = [...objectsRef.current.values()].filter((o) => hitTest(o, x, y)).map((o) => o.id);
+      const hit = [...objects.values()].filter((o) => hitTest(o, x, y)).map((o) => o.id);
       if (hit.length) {
-        for (const id of hit) objectsRef.current.delete(id);
+        for (const id of hit) objects.delete(id);
         studio.wbErase(hit);
         redraw();
       }
@@ -325,11 +319,12 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       studio.broadcastCursor({ area: 'board', x, y });
     }
 
-    if (readOnly || !drawing.current) return;
+    const objects = objectsRef.current;
+    if (readOnly || !drawing.current || !objects) return;
     if (tool === 'eraser') {
-      const hit = [...objectsRef.current.values()].filter((o) => hitTest(o, x, y)).map((o) => o.id);
+      const hit = [...objects.values()].filter((o) => hitTest(o, x, y)).map((o) => o.id);
       if (hit.length) {
-        for (const id of hit) objectsRef.current.delete(id);
+        for (const id of hit) objects.delete(id);
         studio.wbErase(hit);
         redraw();
       }
@@ -365,7 +360,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       redraw();
       return;
     }
-    objectsRef.current.set(d.id, d);
+    objectsRef.current?.set(d.id, d);
     studio.wbAdd(d);
     redraw();
   }
@@ -385,7 +380,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       w: textEntry.kind === 'sticky' ? 150 : undefined,
       text: value.trimEnd(),
     };
-    objectsRef.current.set(obj.id, obj);
+    objectsRef.current?.set(obj.id, obj);
     studio.wbAdd(obj);
     redraw();
   }

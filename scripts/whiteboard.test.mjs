@@ -5,7 +5,7 @@
  *   node --experimental-strip-types scripts/whiteboard.test.mjs
  */
 import assert from 'node:assert/strict';
-import { loadWbEvents, replayWbEvents, WB_PAGE_SIZE } from '../src/lib/whiteboard.ts';
+import { createWbLoadAttempt, loadWbEvents, replayWbEvents, WB_PAGE_SIZE } from '../src/lib/whiteboard.ts';
 
 const add = (id, n) => ({ id, kind: 'add', payload: { id: `o${n ?? id}`, kind: 'rect', color: '#fff', authorId: 'u' } });
 
@@ -83,4 +83,26 @@ for (const fail of [async () => null, async () => Promise.reject(new Error('offl
   assert.ok(!objs.some((o) => o.id === 'o7'));
 }
 
-console.log('whiteboard paging invariants hold');
+{
+  const erased = add(1);
+  const retained = add(2);
+  const rows = [erased];
+  const { fetchPage } = table(rows, 1);
+  const firstAttempt = createWbLoadAttempt();
+  const failedHistory = loadWbEvents((afterId, limit) => afterId === null ? fetchPage(afterId, limit) : null);
+  firstAttempt.buffer({ type: 'wb-add', obj: erased.payload });
+  assert.equal(firstAttempt.finish(await failedHistory), null);
+
+  rows.push(retained, { id: 3, kind: 'erase', payload: { ids: [erased.payload.id] } });
+  const retry = createWbLoadAttempt();
+  const retryHistory = loadWbEvents(fetchPage);
+  const live = add(4).payload;
+  retry.buffer({ type: 'wb-add', obj: live });
+  retry.buffer({ type: 'wb-erase', ids: [live.id] });
+  retry.buffer({ type: 'wb-add', obj: live });
+
+  const objects = retry.finish(replayWbEvents(await retryHistory));
+  assert.deepEqual([...objects.values()], [retained.payload, live]);
+}
+
+console.log('whiteboard paging and retry invariants hold');
