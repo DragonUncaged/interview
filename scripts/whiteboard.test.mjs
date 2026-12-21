@@ -5,7 +5,7 @@
  *   node --experimental-strip-types scripts/whiteboard.test.mjs
  */
 import assert from 'node:assert/strict';
-import { createWbLoadAttempt, loadWbEvents, replayWbEvents, WB_PAGE_SIZE } from '../src/lib/whiteboard.ts';
+import { createWbHistoryLoader, loadWbEvents, replayWbEvents, WB_PAGE_SIZE } from '../src/lib/whiteboard.ts';
 
 const add = (id, n) => ({ id, kind: 'add', payload: { id: `o${n ?? id}`, kind: 'rect', color: '#fff', authorId: 'u' } });
 
@@ -88,20 +88,32 @@ for (const fail of [async () => null, async () => Promise.reject(new Error('offl
   const retained = add(2);
   const rows = [erased];
   const { fetchPage } = table(rows, 1);
-  const firstAttempt = createWbLoadAttempt();
-  const failedHistory = loadWbEvents((afterId, limit) => afterId === null ? fetchPage(afterId, limit) : null);
-  firstAttempt.buffer({ type: 'wb-add', obj: erased.payload });
-  assert.equal(firstAttempt.finish(await failedHistory), null);
+  const loader = createWbHistoryLoader();
+  function load(fetch) {
+    return new Promise((resolve) => {
+      loader.start(async () => {
+        const history = await loadWbEvents(fetch);
+        return history && replayWbEvents(history);
+      }, resolve);
+    });
+  }
+
+  const failed = load(async (afterId, limit) => afterId === null ? fetchPage(afterId, limit) : null);
+  assert.equal(loader.buffer({ type: 'wb-add', obj: erased.payload }), true);
+  assert.equal(await failed, null);
+  assert.equal(loader.buffer({ type: 'wb-add', obj: erased.payload }), false);
 
   rows.push(retained, { id: 3, kind: 'erase', payload: { ids: [erased.payload.id] } });
-  const retry = createWbLoadAttempt();
-  const retryHistory = loadWbEvents(fetchPage);
+  const retry = load(fetchPage);
   const live = add(4).payload;
-  retry.buffer({ type: 'wb-add', obj: live });
-  retry.buffer({ type: 'wb-erase', ids: [live.id] });
-  retry.buffer({ type: 'wb-add', obj: live });
+  const transient = add(5).payload;
+  loader.buffer({ type: 'wb-add', obj: live });
+  loader.buffer({ type: 'wb-erase', ids: [live.id] });
+  loader.buffer({ type: 'wb-add', obj: live });
+  loader.buffer({ type: 'wb-add', obj: transient });
+  loader.buffer({ type: 'wb-erase', ids: [transient.id] });
 
-  const objects = retry.finish(replayWbEvents(await retryHistory));
+  const objects = await retry;
   assert.deepEqual([...objects.values()], [retained.payload, live]);
 }
 

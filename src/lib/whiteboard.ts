@@ -10,17 +10,35 @@ export function applyWbEdit(objects: Map<string, WbObject>, edit: WbEdit) {
   }
 }
 
-export function createWbLoadAttempt() {
-  const edits: WbEdit[] = [];
+export function createWbHistoryLoader() {
+  let pendingEdits: WbEdit[] | null = null;
+
   return {
     buffer(edit: WbEdit) {
-      edits.push(edit);
+      if (!pendingEdits) return false;
+      pendingEdits.push(edit);
+      return true;
     },
-    finish(history: WbObject[] | null) {
-      if (!history) return null;
-      const objects = new Map(history.map((obj) => [obj.id, obj]));
-      for (const edit of edits) applyWbEdit(objects, edit);
-      return objects;
+    start(
+      readHistory: () => Promise<WbObject[] | null>,
+      complete: (objects: Map<string, WbObject> | null) => void,
+    ) {
+      const edits: WbEdit[] = [];
+      pendingEdits = edits;
+      readHistory().then((history) => {
+        if (pendingEdits !== edits) return;
+        pendingEdits = null;
+        if (!history) {
+          complete(null);
+          return;
+        }
+        const objects = new Map(history.map((obj) => [obj.id, obj]));
+        for (const edit of edits) applyWbEdit(objects, edit);
+        complete(objects);
+      });
+      return () => {
+        if (pendingEdits === edits) pendingEdits = null;
+      };
     },
   };
 }

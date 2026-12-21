@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { T } from '@/lib/theme';
 import type { WbObject, WbTool } from '@/lib/types';
-import { applyWbEdit, createWbLoadAttempt } from '@/lib/whiteboard';
+import { applyWbEdit, createWbHistoryLoader } from '@/lib/whiteboard';
 import type { Studio } from './useStudio';
 
 const TOOLS: { id: WbTool; title: string; icon: React.ReactNode }[] = [
@@ -156,7 +156,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const objectsRef = useRef<Map<string, WbObject> | null>(null);
-  const loadAttemptRef = useRef<ReturnType<typeof createWbLoadAttempt> | null>(null);
+  const [historyLoader] = useState(createWbHistoryLoader);
   const previewsRef = useRef<Map<string, WbObject>>(new Map()); // authorId -> shape being drawn
   const draftRef = useRef<WbObject | null>(null);
   const [tool, setTool] = useState<WbTool>('pen');
@@ -200,10 +200,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
     return subscribe((e) => {
       if (e.type === 'wb-add' || e.type === 'wb-erase') {
         if (e.type === 'wb-add') previewsRef.current.delete(e.obj.authorId);
-        if (loadAttemptRef.current) {
-          loadAttemptRef.current.buffer(e);
-          return;
-        }
+        if (historyLoader.buffer(e)) return;
         if (objectsRef.current) {
           applyWbEdit(objectsRef.current, e);
           redraw();
@@ -215,16 +212,11 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
         redraw();
       }
     });
-  }, [subscribe, redraw]);
+  }, [subscribe, historyLoader, redraw]);
 
   useEffect(() => {
     if (loadState !== 'loading') return;
-    const attempt = createWbLoadAttempt();
-    loadAttemptRef.current = attempt;
-    loadWhiteboard().then((history) => {
-      if (loadAttemptRef.current !== attempt) return;
-      loadAttemptRef.current = null;
-      const objects = attempt.finish(history);
+    return historyLoader.start(loadWhiteboard, (objects) => {
       if (!objects) {
         setLoadState('failed');
         return;
@@ -233,10 +225,7 @@ export function Whiteboard({ studio, viewRole }: { studio: Studio; viewRole: 'in
       redraw();
       setLoadState('ready');
     });
-    return () => {
-      if (loadAttemptRef.current === attempt) loadAttemptRef.current = null;
-    };
-  }, [loadState, loadWhiteboard, redraw]);
+  }, [loadState, loadWhiteboard, historyLoader, redraw]);
 
   const drawing = useRef(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
