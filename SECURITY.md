@@ -32,6 +32,7 @@ Postgres is the source of authority. The browser holds a user JWT and can query 
 - **Connect keys.** Keys are `PXR-` plus 6 symbols from a 31-char alphabet, about 887M combinations, generated with rejection sampling. Create and join both enforce the exact shape. See `src/lib/keys.ts`, and `npm run test:keys` for the checks.
 - **Key guessing.** `pl_join_session` records each wrong key in `pl_join_failures`, a table with RLS on, no policies and no client grants. After 10 wrong keys in 10 minutes it refuses that user with `too_many_attempts` before looking the key up. It returns refusals as `{ error }` instead of raising, because an exception would roll back the failure record. This limit holds for direct PostgREST calls too, which skip `/api/join`.
 - **Room expiry.** If a room starts within 30 days of creation, its deadline for new seats is 24 hours after it started. Otherwise the deadline stays at 30 days after creation, even after a late start. Past the deadline, new participants receive `session_expired` and seated participants can still rejoin. The limits are constants at the top of `pl_join_session`.
+  Expiry protects stale rooms against outsiders guessing their keys. The interviewer's browser writes `started_at` using its own clock. Clock skew or a direct update by a room interviewer can move the stored start time and affect the deadline.
 
 ## Code execution (`src/lib/sandbox.ts`)
 
@@ -117,6 +118,7 @@ After applying `0004_join_hardening.sql`, use test rooms and a signed-in account
 
 ## Deployment checklist
 
+- Roll out `0004_join_hardening.sql` and the matching app version together at a quiet time. Apply the migration first and deploy the app immediately after. During that gap, eligible joins with valid keys still work. The old app can report a wrong key as a successful join without a session ID, and it can still give an uninvited interviewer the candidate seat. If the app is deployed first, every join fails until the migration is applied.
 - `SUPABASE_SERVICE_ROLE_KEY` is set only as a server env var, never `NEXT_PUBLIC_`.
 - Set the Upstash env vars on any multi-instance or serverless deploy.
 - The proxy sets `x-real-ip`. Vercel does.

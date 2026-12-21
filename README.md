@@ -45,6 +45,8 @@ Every database object is prefixed `pl_`, because the Supabase project is shared 
    - `0003_bank_hints.sql` stops clients from reading the bank's hints.
    - `0004_join_hardening.sql` refuses uninvited interviewer joins, limits wrong connect keys per user, and expires old rooms.
 
+   When upgrading an existing deployment, pick a quiet time. Apply `0004_join_hardening.sql` first, then immediately deploy the matching app version as part of the same rollout. In the gap, eligible joins with valid keys still work, but the old app mishandles wrong keys and can give an uninvited interviewer the candidate seat. Deploying the app first makes every join fail until the migration is applied.
+
    The question bank lives only in the database, because its rows hold hidden tests and hints. A new project starts with an empty bank, and you can still write a problem for each interview on the setup page.
    To fill the bank, insert rows into `pl_problems` from the SQL editor. A null `owner_id` makes a problem available to every interviewer. If you keep that SQL in a file, name it `supabase/seed.sql`: git ignores it.
 4. In the Supabase dashboard → Authentication, **enable anonymous sign-ins**. Candidates join anonymously with the room key.
